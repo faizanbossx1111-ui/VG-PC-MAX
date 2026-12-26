@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudKey Admin — VG PC MAX</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --card: #131722;
+      --line: #232a3b;
+      --text: #eef2ff;
+      --muted: #9aa5be;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+    h1, h2 { margin: 0 0 10px; font-size: 18px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input, select, button {
+      border-radius: 8px; border: 1px solid var(--line); padding: 10px 12px;
+      background: #0d111a; color: var(--text); font-size: 14px;
+    }
+    input { flex: 1; min-width: 180px; }
+    button { cursor: pointer; background: var(--accent); color: #051018; font-weight: 700; border: none; }
+    button.sec { background: #1e2638; color: var(--text); border: 1px solid var(--line); }
+    button.danger { background: var(--err); color: #fff; }
+    .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; display: none; }
+    .banner.err { display: block; background: rgba(239,68,68,.15); border: 1px solid var(--err); color: #fecaca; }
+    .banner.ok { display: block; background: rgba(34,197,94,.15); border: 1px solid var(--ok); color: #bbf7d0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; word-break: break-all; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="alertBox" class="banner"></div>
+
+    <div id="loginCard" class="card">
+      <h1>Admin Sign In</h1>
+      <p class="muted">Use the Email/Password admin account linked to your UID.</p>
+      <div class="row">
+        <input id="emailInput" type="email" placeholder="Admin email" autocomplete="username" />
+        <input id="passInput" type="password" placeholder="Password" autocomplete="current-password" />
+        <button id="loginBtn" type="button">Sign In</button>
+      </div>
+    </div>
+
+    <div id="panelCard" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <div>
+            <h1 style="margin:0;">CloudKey Admin Panel</h1>
+            <div id="userMeta" class="muted"></div>
+          </div>
+          <div class="row">
+            <button id="refreshBtn" class="sec" type="button">Refresh</button>
+            <button id="logoutBtn" class="danger" type="button">Sign Out</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Generate Key</h2>
+        <div class="row">
+          <input id="customKeyInput" type="text" placeholder="Optional custom key (auto if blank)" />
+          <select id="daysSelect">
+            <option value="1">1 Day</option>
+            <option value="7">7 Days</option>
+            <option value="30" selected>30 Days</option>
+            <option value="365">365 Days</option>
+          </select>
+          <button id="genKeyBtn" type="button">Create Key</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Keys</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Status</th>
+              <th>Bound Device</th>
+              <th>Expires</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="keysBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Trials</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Hash</th>
+              <th>Status</th>
+              <th>Started</th>
+              <th>Expires</th>
+            </tr>
+          </thead>
+          <tbody id="trialsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { getDatabase, ref, get, set, update, remove } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+    const CONFIG = {
+      apiKey: "AIzaSyAJJejn3eyqooMCWKoJgtKCUjgcX4bmGDo",
+      authDomain: "vg-pc-max.firebaseapp.com",
+      databaseURL: "https://vg-pc-max-default-rtdb.firebaseio.com",
+      projectId: "vg-pc-max",
+      storageBucket: "vg-pc-max.firebasestorage.app",
+      messagingSenderId: "639770403244",
+      appId: "1:639770403244:web:a4127d0f396ab75aae9a09"
+    };
+
+    const alertBox = document.getElementById("alertBox");
+    const showAlert = (msg, type = "err") => {
+      alertBox.className = `banner ${type}`;
+      alertBox.textContent = msg;
+    };
+
+    const app = initializeApp(CONFIG);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    const loginCard = document.getElementById("loginCard");
+    const panelCard = document.getElementById("panelCard");
+    const userMeta = document.getElementById("userMeta");
+    const keysBody = document.getElementById("keysBody");
+    const trialsBody = document.getElementById("trialsBody");
+
+    function randomKey(len = 16) {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let out = "VG-";
+      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    async function loadData() {
+      const [keysSnap, trialsSnap] = await Promise.all([
+        get(ref(db, "keys")),
+        get(ref(db, "trials"))
+      ]);
+
+      keysBody.innerHTML = "";
+      const keysVal = keysSnap.val() || {};
+      Object.entries(keysVal).forEach(([k, v]) => {
+        const tr = document.createElement("tr");
+        const revoked = Boolean(v?.revoked);
+        const exp = v?.expiresAt ? new Date(v.expiresAt).toLocaleString() : "-";
+        tr.innerHTML = `
+          <td><code>${k}</code></td>
+          <td>${revoked ? "revoked" : (v?.status || "unused")}</td>
+          <td>${v?.boundDeviceId || "-"}</td>
+          <td>${exp}</td>
+          <td>
+            <button class="sec" data-act="toggle" data-k="${k}" data-rev="${revoked}">${revoked ? "Unrevoke" : "Revoke"}</button>
+            <button class="sec" data-act="unbind" data-k="${k}">Unbind</button>
+            <button class="danger" data-act="del" data-k="${k}">Del</button>
+          </td>
+        `;
+        keysBody.appendChild(tr);
+      });
+
+      trialsBody.innerHTML = "";
+      const trialsVal = trialsSnap.val() || {};
+      Object.entries(trialsVal).forEach(([h, v]) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><code>${h}</code></td>
+          <td>${v?.status || "-"}</td>
+          <td>${v?.startedAt ? new Date(v.startedAt).toLocaleString() : "-"}</td>
+          <td>${v?.expiresAt ? new Date(v.expiresAt).toLocaleString() : "-"}</td>
+        `;
+        trialsBody.appendChild(tr);
+      });
+    }
+
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      try {
+        await signInWithEmailAndPassword(auth, emailInput.value.trim(), passInput.value);
+        showAlert("Signed in.", "ok");
+      } catch (e) {
+        showAlert(e.message || "Sign-in failed", "err");
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+    document.getElementById("refreshBtn").addEventListener("click", loadData);
+
+    document.getElementById("genKeyBtn").addEventListener("click", async () => {
+      const key = (customKeyInput.value.trim() || randomKey()).toUpperCase();
+      const days = Number(daysSelect.value || 30);
+      const now = Date.now();
+      try {
+        await set(ref(db, `keys/${key}`), {
+          active: true,
+          revoked: false,
+          status: "issued",
+          createdAt: now,
+          expiresAt: now + days * 86400000,
+          boundDeviceId: ""
+        });
+        customKeyInput.value = "";
+        showAlert(`Key created: ${key}`, "ok");
+        await loadData();
+      } catch (e) {
+        showAlert(e.message || "Failed to create key", "err");
+      }
+    });
+
+    keysBody.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const { act, k, rev } = btn.dataset;
+      try {
+        if (act === "toggle") {
+          const nextRev = rev !== "true";
+          await update(ref(db, `keys/${k}`), { revoked: nextRev, active: !nextRev });
+        } else if (act === "unbind") {
+          await update(ref(db, `keys/${k}`), { boundDeviceId: "", status: "issued" });
+        } else if (act === "del") {
+          await remove(ref(db, `keys/${k}`));
+        }
+        await loadData();
+      } catch (err) {
+        showAlert(err.message || "Action failed", "err");
+      }
+    });
+
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        loginCard.classList.add("hidden");
+        panelCard.classList.remove("hidden");
+        userMeta.textContent = `${user.email} • UID: ${user.uid}`;
+        await loadData();
+      } else {
+        panelCard.classList.add("hidden");
+        loginCard.classList.remove("hidden");
+      }
+    });
+  </script>
+</body>
+</html>
